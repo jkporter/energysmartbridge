@@ -16,7 +16,7 @@ services:
 options:
   mqtt_prefix: "energysmartbridge"
   mqtt_homeassistant_prefix: "homeassistant"
-  mqtt_optimistic: false
+  mqtt_optimistic: true
   log_level: "info"
 schema:
   mqtt_port: port?

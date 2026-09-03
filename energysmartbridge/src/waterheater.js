@@ -147,19 +147,19 @@ export class WaterHeater {
                     case 'SysSensorFail':
                     case 'SystemFail':
                     case 'CondensePumpFail':
-                        await this.createUpdateSensor(queryParams, key, BinarySensor);
+                        await this.createUpdateSensor(queryParams, key, BinarySensor, { entity_category: 'diagnostic' });
                         break;
                     case 'AirFilterStatus':
-                        await this.createUpdateSensor(queryParams, key, BinarySensor, {}, true);
+                        await this.createUpdateSensor(queryParams, key, BinarySensor, { entity_category: 'diagnostic' }, true);
                         break;
                     case 'FaultCodes':
                     case 'HotWaterVol':
-                        await this.createUpdateSensor(queryParams, key, Sensor);
+                        await this.createUpdateSensor(queryParams, key, Sensor, { entity_category: 'diagnostic' });
                         break;
                     case 'LowerTemp':
                     case 'UpperTemp':
-                    case 'MaxSetPoint':
-                        await this.createUpdateSensor(queryParams, key, Sensor, { unit_of_measurement: unit, state_class: 'measurement' });
+                    // case 'MaxSetPoint':
+                        await this.createUpdateSensor(queryParams, key, Sensor, { unit_of_measurement: unit, state_class: 'measurement', entity_category: 'diagnostic' });
                         break;
                     case 'ModuleApi':
                     case 'ModFwVer':
@@ -254,7 +254,7 @@ export class WaterHeater {
         return {
             device: {
                 "identifiers": [this.deviceId],
-                "connections": [["mac", this.deviceId.match(/.{1,2}/g).join(":")]],
+                "connections": [["mac", this.deviceId]],
                 "name": `Hot Water Heater ${this.deviceId}`,
                 "model_id": this.masterModelId,
                 "sw_version": this.masterFirmwareVersion,
