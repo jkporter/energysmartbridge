@@ -1,4 +1,5 @@
 set -e
+set -o pipefail
 
 echo Setting ENV Variables
 export CONFIG_PATH="/data/options.json"

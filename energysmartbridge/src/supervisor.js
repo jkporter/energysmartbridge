@@ -9,6 +9,7 @@ const MQTT_SERVICE_MAPPING = {
     mqtt_port: 'port',
     mqtt_username: 'username',
     mqtt_password: 'password',
+    mqtt_ssl: 'ssl',
 };
 
 const fetchMQTTService = async () => {
@@ -31,6 +32,14 @@ const fetchMQTTService = async () => {
 // anything set in the add-on options takes priority over them
 export const applyMQTTService = async () => {
     const config = CONFIG();
+
+    // A host in the add-on options identifies a user-managed broker. Do not
+    // combine that host with credentials or TLS settings from HA's broker.
+    if (config.mqtt_host) {
+        LOGGER.debug({message: "MQTT Broker Configured, Not Asking Supervisor"});
+        return config;
+    }
+
     const missing = Object.keys(MQTT_SERVICE_MAPPING).filter(option => !config[option]);
 
     if (missing.length === 0) {
@@ -53,10 +62,6 @@ export const applyMQTTService = async () => {
 
     if (!service) {
         return config;
-    }
-
-    if (service.ssl) {
-        LOGGER.warn({message: "Supervisor Reports A TLS MQTT Broker, Connecting Without TLS"});
     }
 
     const applied = missing.filter(option => service[MQTT_SERVICE_MAPPING[option]] != null);

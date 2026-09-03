@@ -1,0 +1,7 @@
+{
+    "mqtt_prefix": "energysmartbridge",
+    "mqtt_homeassistant_prefix": "homeassistant",
+    "mqtt_optimistic": true,
+    "mqtt_ssl": false,
+    "log_level": "silent"
+}

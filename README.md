@@ -48,7 +48,7 @@ Installing the Energy Smart Bridge Add-on. This communicates directly with the m
 6. Install the Energy Smart Bridge add-on
 7. Once installed navigate to the configuration tab.
 8. If you are using the Mosquitto broker add-on you can leave the MQTT settings empty. Home Assistant hands the host, port, username, and password to the add-on for you
-9. To use a different broker, fill in its IP address and port along with the username and password. Anything you enter here is used instead of what Home Assistant supplies
+9. To use a different broker, fill in its IP address and port along with the username and password. Enable MQTT SSL if that broker requires TLS. A configured host is used instead of the broker supplied by Home Assistant
 10. Finally Start Energy Smart Bridge, set it to Start on Boot, and Enable Watchdog
 
 #### Configure your local DNS
