@@ -11,20 +11,18 @@ ports:
   443/tcp: 443
 ports_description:
   443/tcp: HTTPS webserver port
+services:
+  - mqtt:want
 options:
-  mqtt_port: 1883
-  mqtt_host: null
-  mqtt_username: null
-  mqtt_password: null
   mqtt_prefix: "energysmartbridge"
   mqtt_homeassistant_prefix: "homeassistant"
   mqtt_optimistic: false
   log_level: "info"
 schema:
-  mqtt_port: port
-  mqtt_host: str
-  mqtt_username: str
-  mqtt_password: password
+  mqtt_port: port?
+  mqtt_host: str?
+  mqtt_username: str?
+  mqtt_password: password?
   mqtt_prefix: str
   mqtt_homeassistant_prefix: str
   mqtt_optimistic: bool

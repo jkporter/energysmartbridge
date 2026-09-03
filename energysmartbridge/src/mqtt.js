@@ -7,6 +7,10 @@ import { AVAILABLE, UNAVAILABLE, bridgeAvailabilityTopic } from './topics.js';
 // waiting on them would stall the controller's request until the broker returns
 const OPERATION_TIMEOUT = 5000;
 
+// The port is optional in the add-on options, Home Assistant only supplies one
+// when the broker is registered as a service
+const DEFAULT_PORT = 1883;
+
 const withTimeout = (operation, onTimeout) => {
     let timer;
 
@@ -29,7 +33,7 @@ export class MQTT {
     constructor (WATER_HEATERS) {
         const { mqtt_host, mqtt_port, mqtt_username, mqtt_password, mqtt_optimistic } = CONFIG();
 
-        this.connection = mqtt.connect(`mqtt://${mqtt_host}:${mqtt_port}`, {
+        this.connection = mqtt.connect(`mqtt://${mqtt_host}:${mqtt_port || DEFAULT_PORT}`, {
             username: mqtt_username,
             password: mqtt_password,
             reconnectPeriod: 60000,

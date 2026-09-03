@@ -5,6 +5,9 @@ import { CONFIG } from './src/config.js';
 import { LOGGER } from './src/logger.js';
 import { WaterHeater } from './src/waterheater.js';
 import { MQTT } from './src/mqtt.js';
+import { applyMQTTService } from './src/supervisor.js';
+
+await applyMQTTService();
 
 LOGGER.debug({message: 'Loaded Config', config: CONFIG()});
 
