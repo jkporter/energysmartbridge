@@ -13,11 +13,11 @@ export class Number extends BaseEntity {
     }
 
     commandTopic () {
-        return `energysmartbridge/${this.waterHeater.deviceId}/commands/${this.name}`;
+        return this.createCommandTopic();
     }
 
     async bootstrap () {
-        super.bootstrap();
+        await super.bootstrap();
         await this.mqtt.subscribe(this.commandTopic());
     }
 

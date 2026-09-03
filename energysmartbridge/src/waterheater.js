@@ -3,6 +3,7 @@ import { LOGGER } from "./logger.js";
 import { Sensor } from "./sensor.js";
 import { MAPPING, MODE_MAPPING } from './mappings.js';
 import { Number as NumberEntity } from "./number.js";
+import { AVAILABLE, UNAVAILABLE, availabilityConfig, commandTopic, deviceAvailabilityTopic, deviceTopic, discoveryTopic } from './topics.js';
 
 export const COMMAND_MAPPING = {
     mode: 'Mode',
@@ -10,11 +11,19 @@ export const COMMAND_MAPPING = {
     temperature: 'SetPoint',
 }
 
+// The controller reports every UpdateRate seconds, so allow a couple of missed
+// reports plus some slack before calling the device unavailable
+const MISSED_REPORTS = 2;
+const AVAILABILITY_GRACE = 60;
+const DEFAULT_UPDATE_RATE = 600;
+
 export class WaterHeater {
     mqtt;
     pendingCommands;
     sensors = {};
 
+    availabilityTimer;
+    configPublished = false;
 
     moduleAPI;
     moduleFirmwareVersion;
@@ -87,9 +96,22 @@ export class WaterHeater {
             LOGGER.warn({ message: 'No Unit provided, defaulting to System' });
         }
 
-        if (this.units !== queryParams['Units']) {
-            this.units = queryParams['Units'];
-            await this.createHomeAssistantConfig(); // Regenerate HA config to update unit symbols
+        const unitsChanged = this.units !== queryParams['Units'];
+        this.units = queryParams['Units'];
+
+        // These become sensors further down, but the discovery payloads and the
+        // availability timer are built from the water heater itself
+        if ('MaxSetPoint' in queryParams) {
+            this.maxSetPoint = parseInt(queryParams['MaxSetPoint']);
+        }
+        if ('MasterModelId' in queryParams) {
+            this.masterModelId = queryParams['MasterModelId'];
+        }
+        if ('MasterFwVer' in queryParams) {
+            this.masterFirmwareVersion = queryParams['MasterFwVer'];
+        }
+        if ('UpdateRate' in queryParams) {
+            this.updateRate = parseInt(queryParams['UpdateRate']);
         }
 
         const unit = this.units ? `°${this.units}` : undefined;
@@ -161,7 +183,15 @@ export class WaterHeater {
             }
         }
 
+        // Regenerate the HA config to pick up the new unit symbols, but only
+        // once a config has been published, otherwise the first report would
+        // retain a config built from a half parsed device state
+        if (unitsChanged && this.configPublished) {
+            await this.createHomeAssistantConfig();
+        }
+
         await this.updateMQTTData();
+        await this.markAvailable();
     }
 
 
@@ -194,6 +224,32 @@ export class WaterHeater {
         return response;
     }
 
+    // Missed reports are the only signal we get that the controller has
+    // stopped talking to us, so the reporting interval drives availability
+    async markAvailable() {
+        await this.mqtt.publish(deviceAvailabilityTopic(this.deviceId), AVAILABLE);
+        this.scheduleUnavailable();
+    }
+
+    scheduleUnavailable() {
+        clearTimeout(this.availabilityTimer);
+
+        const updateRate = Number.isInteger(this.updateRate) ? this.updateRate : DEFAULT_UPDATE_RATE;
+        const timeout = (updateRate * MISSED_REPORTS + AVAILABILITY_GRACE) * 1000;
+
+        this.availabilityTimer = setTimeout(() => {
+            LOGGER.warn({ message: "Water Heater Stopped Reporting", deviceId: this.deviceId, updateRate });
+
+            this.mqtt.publish(deviceAvailabilityTopic(this.deviceId), UNAVAILABLE)
+                .catch(error => LOGGER.error({ message: "Failed To Publish Unavailable", deviceId: this.deviceId, error }));
+        }, timeout);
+        this.availabilityTimer.unref();
+    }
+
+    stop() {
+        clearTimeout(this.availabilityTimer);
+    }
+
     generateDeviceConfig() {
         return {
             device: {
@@ -223,42 +279,47 @@ export class WaterHeater {
     }
 
     async listenForCommands() {
-        await this.mqtt.subscribe(`energysmartbridge/${this.deviceId}/commands/temperature`);
-        await this.mqtt.subscribe(`energysmartbridge/${this.deviceId}/commands/mode`);
+        await this.mqtt.subscribe(commandTopic(this.deviceId, 'temperature'));
+        await this.mqtt.subscribe(commandTopic(this.deviceId, 'mode'));
     }
 
     async createHomeAssistantConfig() {
-        await this.mqtt.publish(`homeassistant/water_heater/${this.deviceId}/config`, JSON.stringify({
+        await this.mqtt.publish(discoveryTopic('water_heater', this.deviceId), JSON.stringify({
             // Mode Config
-            mode_state_topic: `energysmartbridge/${this.deviceId}/mode`,
+            mode_state_topic: deviceTopic(this.deviceId, 'mode'),
             mode_state_template: this.generateModeMappingTemplate(false),
             modes: this.availableModes.filter(mode => mode in MODE_MAPPING).map(mode => MODE_MAPPING[mode]), // dynamically built list of supported modes
 
-            mode_command_topic: `energysmartbridge/${this.deviceId}/commands/mode`,
+            mode_command_topic: commandTopic(this.deviceId, 'mode'),
             mode_command_template: this.generateModeMappingTemplate(true),
 
             optimistic: this.mqtt.optimistic,
 
             // Temperature
-            temperature_state_topic: `energysmartbridge/${this.deviceId}/set_point`,
-            temperature_command_topic: `energysmartbridge/${this.deviceId}/commands/temperature`,
-            current_temperature_topic: `energysmartbridge/${this.deviceId}/current_temperature`,
+            temperature_state_topic: deviceTopic(this.deviceId, 'set_point'),
+            temperature_command_topic: commandTopic(this.deviceId, 'temperature'),
+            current_temperature_topic: deviceTopic(this.deviceId, 'current_temperature'),
             max_temp: this.maxSetPoint,
             temperature_unit: this.units,
+
+            availability: availabilityConfig(this.deviceId),
+            availability_mode: 'all',
 
             unique_id: `${this.deviceId}_water_heater`,
             ...this.generateDeviceConfig(),
         }), { retain: true });
+
+        this.configPublished = true;
     }
 
     async updateMQTTData() {
         if (this.sensors.lowerTemperature && this.sensors.upperTemperature) {
-            await this.mqtt.publish(`energysmartbridge/${this.deviceId}/current_temperature`, ((parseInt(this.sensors.lowerTemperature.value) + parseInt(this.sensors.upperTemperature.value)) / 2).toFixed(0));
+            await this.mqtt.publish(deviceTopic(this.deviceId, 'current_temperature'), ((parseInt(this.sensors.lowerTemperature.value) + parseInt(this.sensors.upperTemperature.value)) / 2).toFixed(0));
         }
 
         if (!this.mqtt.optimistic || !this.pendingCommands || this.pendingCommands[COMMAND_MAPPING['mode']] == null)
-            await this.mqtt.publish(`energysmartbridge/${this.deviceId}/mode`, this.mode);
+            await this.mqtt.publish(deviceTopic(this.deviceId, 'mode'), this.mode);
         if (this.setPoint != null && (!this.mqtt.optimistic || !this.pendingCommands || this.pendingCommands[COMMAND_MAPPING['temperature']] == null))
-            await this.mqtt.publish(`energysmartbridge/${this.deviceId}/set_point`, this.setPoint.toString());
+            await this.mqtt.publish(deviceTopic(this.deviceId, 'set_point'), this.setPoint.toString());
     }
 }

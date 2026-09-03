@@ -1,28 +1,30 @@
-FROM node:22-bullseye-slim AS build
+FROM node:22-bullseye-slim
 
-WORKDIR /build
-COPY . .
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openssl && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN npm install
-RUN npm run build
-RUN npm run blob
-RUN cp $(command -v node) dist
+# Lower the protocol floor so the controller's TLS 1.0 handshake is accepted.
+# Node sets minVersion/ciphers per server as well, this covers the OpenSSL
+# defaults for any dynamically linked build.
+RUN sed -i 's/MinProtocol = TLSv1.2/MinProtocol = TLSv1/' /etc/ssl/openssl.cnf && \
+    sed -i 's/CipherString = DEFAULT@SECLEVEL=2/CipherString = DEFAULT@SECLEVEL=0/g' \
+      /etc/ssl/openssl.cnf
 
-RUN npx postject dist NODE_SEA_BLOB dist.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 
+ENV NODE_OPTIONS="--tls-min-v1.0"
 
-FROM nginx:1.24.0
+# Generated on first start so each install gets its own key, see run.sh
+ENV KEY_PATH=/data/energysmartwaterheater.com.key
+ENV CERT_PATH=/data/energysmartwaterheater.com.crt
 
-RUN apt-get update && apt-get install -y openssl
+WORKDIR /app
 
-COPY nginx.conf /etc/nginx/nginx.conf
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
-RUN openssl req  -nodes -new -x509 -sha1 -subj '/CN=energysmartwaterheater.com' -keyout /etc/nginx/energysmartwaterheater.com.key -out /etc/nginx/energysmartwaterheater.com.crt -days 3650
-
-COPY --from=build /usr/local/bin/node /usr/local/bin/node
-COPY --from=build /build/node_modules /node_modules
-
-COPY --from=build /build/dist ./app
-COPY run.sh .
+COPY index.js ./
+COPY src ./src
+COPY run.sh ./
 
 EXPOSE 443/tcp
 

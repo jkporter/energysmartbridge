@@ -1,6 +1,6 @@
-import { CONFIG } from './config.js';
 import { LOGGER } from "./logger.js";
 import { DEVICE_CLASS_MAPPING, READABLE_MAPPING } from './mappings.js';
+import { availabilityConfig, commandTopic, deviceTopic, discoveryTopic } from './topics.js';
 
 export class BaseEntity {
     name;
@@ -29,18 +29,22 @@ export class BaseEntity {
     }
 
     createConfigTopic () {
-        const { mqtt_homeassistant_prefix } = CONFIG();
-        return `${mqtt_homeassistant_prefix}/${this.sensorType}/${this.waterHeater.deviceId}/${this.name}/config`
+        return discoveryTopic(this.sensorType, this.waterHeater.deviceId, this.name);
     }
 
     createStateTopic () {
-        const { mqtt_prefix } = CONFIG();
-        return `${mqtt_prefix}/${this.waterHeater.deviceId}/${this.name}`
+        return deviceTopic(this.waterHeater.deviceId, this.name);
+    }
+
+    createCommandTopic () {
+        return commandTopic(this.waterHeater.deviceId, this.name);
     }
 
     composeConfig (entityConfig = {}) {
         const payload = {
             state_topic: this.createStateTopic(),
+            availability: availabilityConfig(this.waterHeater.deviceId),
+            availability_mode: 'all',
             unique_id: `${this.waterHeater.deviceId}-${this.name}`,
             name: READABLE_MAPPING[this.name],
             default_entity_id: `${this.waterHeater.deviceId}_${READABLE_MAPPING[this.name].replaceAll(" ", "_")}`,
