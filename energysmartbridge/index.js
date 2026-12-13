@@ -1,4 +1,3 @@
-
 import { createServer } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { CONFIG } from './src/config.js';
@@ -16,25 +15,30 @@ const PORT = 443;
 // The controller posts a small form encoded payload; anything larger is not ours
 const MAX_BODY_BYTES = 64 * 1024;
 
+// The device id becomes part of every MQTT topic, so it cannot carry topic
+// separators or wildcards, and a leading $ is reserved by brokers
+const DEVICE_ID_PATTERN = /^[^$/+#\s][^/+#\s]{0,127}$/;
+
 const KEY_PATH = process.env.KEY_PATH || '/data/energysmartwaterheater.com.key';
 const CERT_PATH = process.env.CERT_PATH || '/data/energysmartwaterheater.com.crt';
 
-const WATER_HEATERS = {};
+const WATER_HEATERS = new Map();
 const MQTT_BROKER = new MQTT(WATER_HEATERS);
 
 const getCreateWaterHeater = async (queryParams) => {
     const deviceId = queryParams.DeviceText;
+    const existing = WATER_HEATERS.get(deviceId);
 
-    if (deviceId in WATER_HEATERS) {
-        await WATER_HEATERS[deviceId].convertQueryParams(queryParams);
-        return WATER_HEATERS[deviceId]
-    } else {
-        const waterHeater = new WaterHeater(MQTT_BROKER);
-        await waterHeater.bootstrap(queryParams);
-        WATER_HEATERS[deviceId] = waterHeater;
-
-       return waterHeater;
+    if (existing) {
+        await existing.convertQueryParams(queryParams);
+        return existing;
     }
+
+    const waterHeater = new WaterHeater(MQTT_BROKER);
+    await waterHeater.bootstrap(queryParams);
+    WATER_HEATERS.set(deviceId, waterHeater);
+
+    return waterHeater;
 }
 
 const readBody = (req) => new Promise((resolve, reject) => {
@@ -66,6 +70,11 @@ const parseBody = (contentType, body) => {
 }
 
 const sendJSON = (res, statusCode, payload) => {
+    if (res.destroyed || res.headersSent) {
+        res.end();
+        return;
+    }
+
     const body = JSON.stringify(payload);
 
     res.writeHead(statusCode, {
@@ -92,16 +101,22 @@ const onRequest = async (req, res) => {
             return;
         }
 
+        if (typeof body.DeviceText !== 'string' || !DEVICE_ID_PATTERN.test(body.DeviceText)) {
+            LOGGER.warn({message: "Got Request With An Invalid Device Id", path: req.url, deviceId: body.DeviceText});
+            sendJSON(res, 400, {Success: "1"});
+            return;
+        }
+
         LOGGER.debug({message: "Got Request", body, path: req.url});
         const waterHeater = await getCreateWaterHeater(body);
         sendJSON(res, 200, waterHeater.toResponse());
     } catch (error) {
         LOGGER.error({message: "Failed To Handle Request", path: req.url, error});
 
-        if (!res.headersSent) {
+        try {
             sendJSON(res, 500, {Success: "1"});
-        } else {
-            res.end();
+        } catch (responseError) {
+            LOGGER.error({message: "Failed To Send Error Response", path: req.url, error: responseError});
         }
     }
 }
@@ -142,7 +157,7 @@ const shutdown = async (signal) => {
 
     server.close();
 
-    for (const waterHeater of Object.values(WATER_HEATERS)) {
+    for (const waterHeater of WATER_HEATERS.values()) {
         waterHeater.stop();
     }
 

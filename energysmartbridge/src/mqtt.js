@@ -66,26 +66,35 @@ export class MQTT {
 
     async onConnect () {
         LOGGER.info({message: "Connected To MQTT Broker"});
-        if (!await this.publish(bridgeAvailabilityTopic(), AVAILABLE)) {
-            return;
-        }
 
-        for (const topic of this.subscriptions) {
-            await this.subscribe(topic);
-        }
-
+        // Everything reported while the broker state is being restored goes
+        // through the buffer, so a live report can never be overwritten by
+        // older buffered state flushed after it.
         this.restoring = true;
 
         try {
-            // Reports arriving during restoration are coalesced into the map
-            // and drained in a subsequent pass, so older buffered state cannot
-            // overwrite a newer live report.
-            while (this.connection.connected && this.pendingPublishes.size > 0) {
-                const pending = [...this.pendingPublishes.entries()];
-                this.pendingPublishes.clear();
+            // A failed availability publish is re-buffered and retried in the
+            // flush below, the subscriptions have to be restored regardless.
+            await this.publish(bridgeAvailabilityTopic(), AVAILABLE, {}, true);
 
-                for (const [topic, { payload, options }] of pending) {
-                    if (!await this.publish(topic, payload, options, true)) {
+            for (const topic of this.subscriptions) {
+                await this.subscribe(topic);
+            }
+
+            // Reports arriving during restoration are coalesced into the map
+            // and drained in a subsequent pass. Entries are removed one at a
+            // time so a failure leaves the rest buffered for the next connect.
+            while (this.connection.connected && this.pendingPublishes.size > 0) {
+                for (const topic of [...this.pendingPublishes.keys()]) {
+                    const entry = this.pendingPublishes.get(topic);
+
+                    if (!entry) {
+                        continue;
+                    }
+
+                    this.pendingPublishes.delete(topic);
+
+                    if (!await this.publish(topic, entry.payload, entry.options, true)) {
                         return;
                     }
                 }
@@ -102,16 +111,22 @@ export class MQTT {
     onMessage (WATER_HEATERS, topic, message) {
         LOGGER.trace({message: "Got MQTT Message", topic, message});
 
-        const [prefix, deviceId, commands, commandType] = topic.split('/');
+        // The prefix is free text and may itself contain slashes, so strip it
+        // rather than splitting the topic positionally
+        const prefix = `${CONFIG().mqtt_prefix}/`;
 
-        // Make sure we are on the commands topic
-        if (commands !== 'commands') {
+        if (!topic.startsWith(prefix)) {
             return;
         }
 
-        if (deviceId in WATER_HEATERS) {
-            WATER_HEATERS[deviceId].updatePendingCommands(commandType, message.toString());
+        const [deviceId, commands, commandType, ...rest] = topic.slice(prefix.length).split('/');
+
+        // Make sure we are on the commands topic
+        if (commands !== 'commands' || !commandType || rest.length > 0) {
+            return;
         }
+
+        WATER_HEATERS.get(deviceId)?.updatePendingCommands(commandType, message.toString());
     }
 
     // Never block the caller on the broker, a report from the controller has to
@@ -130,17 +145,35 @@ export class MQTT {
     }
 
     async publish (topic, payload, options = {}, restoring = false) {
+        // An empty retained publish clears the topic on the broker, which is
+        // never what a missing value means
+        if (payload == null) {
+            LOGGER.debug({message: "Skipping MQTT Publish Without A Value", topic});
+            return false;
+        }
+
+        const message = Buffer.isBuffer(payload) ? payload : String(payload);
+
         if (!this.connection.connected || (this.restoring && !restoring)) {
-            this.pendingPublishes.set(topic, { payload, options });
+            this.pendingPublishes.set(topic, { payload: message, options });
             LOGGER.debug({message: "Latest MQTT Value Is Buffered", topic});
             return false;
         }
 
+        // A value going out live supersedes anything buffered for the topic,
+        // otherwise a stale buffered value would be flushed on the next connect
+        this.pendingPublishes.delete(topic);
+
         return await this.settle(
-            this.connection.publishAsync(topic, payload, {retain: true, ...options}),
+            this.connection.publishAsync(topic, message, {retain: true, ...options}),
             topic,
             "Timed Out Publishing To MQTT",
-            () => this.pendingPublishes.set(topic, { payload, options }));
+            () => {
+                // Anything buffered while this was in flight is newer
+                if (!this.pendingPublishes.has(topic)) {
+                    this.pendingPublishes.set(topic, { payload: message, options });
+                }
+            });
     }
 
     async subscribe (topic) {
@@ -159,6 +192,11 @@ export class MQTT {
 
     async disconnect () {
         await this.publish(bridgeAvailabilityTopic(), UNAVAILABLE);
-        await this.connection.endAsync();
+
+        // The broker may have gone away mid-shutdown, do not let that hold the
+        // process open
+        await withTimeout(
+            this.connection.endAsync().catch(error => LOGGER.error({message: "Failed To Close MQTT Connection", error})),
+            () => LOGGER.warn({message: "Timed Out Closing MQTT Connection"}));
     }
 }

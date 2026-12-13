@@ -81,11 +81,11 @@ If you've done all of this correctly, the controller should begin reporting data
 | Home Assistant Mode  | Water Heater Mode |
 | ------------- | ------------- |
 | heat_pump  | Efficiency  |
-| eco | Hybrid |
-| electric  | Electric  |
-| off  | Vaction  |
+| eco | Hybrid or EnergySmart |
+| electric  | Electric or Standard |
+| off  | Vacation  |
 
-For this reason, there is another sensor called, `Water Heater Raw Mode` included that will report the mode exactly as reported by the water heater rather than the translated mode
+Only the modes the controller reports as available are offered in Home Assistant.
 
 **140F is the highest the temperature can be set.** The actual water heater may be capable of going higher, but the controller will not set a setting higher than 140F.
 

@@ -3,12 +3,9 @@ FROM ghcr.io/home-assistant/base:3.24
 RUN apk add --no-cache nodejs openssl
 
 # Lower the protocol floor so the controller's TLS 1.0 handshake is accepted.
-# Node sets minVersion/ciphers per server as well, this covers the OpenSSL
-# defaults the Alpine build of node links against.
-RUN sed -i 's/MinProtocol = TLSv1.2/MinProtocol = TLSv1/' /etc/ssl/openssl.cnf && \
-    sed -i 's/CipherString = DEFAULT@SECLEVEL=2/CipherString = DEFAULT@SECLEVEL=0/g' \
-      /etc/ssl/openssl.cnf
-
+# The security level and cipher list are set per server in index.js, node
+# only reads its own section of openssl.cnf so editing the system defaults
+# there has no effect on it.
 ENV NODE_OPTIONS="--tls-min-v1.0"
 
 # Generated on first start so each install gets its own key, see run.sh

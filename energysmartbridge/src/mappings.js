@@ -57,7 +57,7 @@ export const READABLE_MAPPING = {
     leakDetected: 'Leak Detection Enabled',
     masterDisplayFail: 'Master Display Failed',
     tankSensorFail: 'Tank Sensor Failed',
-    compressorSensorFail: 'Compressor Display Failed',
+    compressorSensorFail: 'Compressor Sensor Failed',
     systemSensorFail: 'System Sensor Failed',
     systemFail: 'System Failed',
     upperTemperature: 'Upper Temperature',
@@ -97,7 +97,8 @@ export const DEVICE_CLASS_MAPPING = {
     lowerTemperature: 'temperature',
     maxSetPoint: 'temperature',
 
-    hotWaterVolume: 'enum',
+    // hotWaterVolume is left without a device class, "enum" requires the
+    // full list of values the controller can report and that is not known
 
     updateRate: 'duration',
     signalStrength: 'signal_strength',

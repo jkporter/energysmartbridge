@@ -47,7 +47,9 @@ export class BaseEntity {
             availability_mode: 'all',
             unique_id: `${this.waterHeater.deviceId}-${this.name}`,
             name: READABLE_MAPPING[this.name],
-            default_entity_id: `${this.waterHeater.deviceId}_${READABLE_MAPPING[this.name].replaceAll(" ", "_")}`,
+            // Home Assistant takes the object id from after the domain, a value
+            // without one ends up as "unnamed_device"
+            default_entity_id: `${this.sensorType}.${this.waterHeater.deviceId}_${READABLE_MAPPING[this.name].replaceAll(" ", "_")}`.toLowerCase(),
             ...entityConfig,
             ...this.waterHeater.generateDeviceConfig(),
         };

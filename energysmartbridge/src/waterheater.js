@@ -90,14 +90,15 @@ export class WaterHeater {
 
         // Process Units before the main loop so the unit symbol is available
         // for temperature sensor creation (LowerTemp, UpperTemp, MaxSetPoint)
+        let unitsChanged = false;
+
         if ('Units' in queryParams) {
             LOGGER.trace({ message: 'Got Unit', unit: queryParams['Units'] });
-        } else {
+            unitsChanged = this.units !== queryParams['Units'];
+            this.units = queryParams['Units'];
+        } else if (this.units == null) {
             LOGGER.warn({ message: 'No Unit provided, defaulting to System' });
         }
-
-        const unitsChanged = this.units !== queryParams['Units'];
-        this.units = queryParams['Units'];
 
         // These become sensors further down, but the discovery payloads and the
         // availability timer are built from the water heater itself
@@ -183,11 +184,12 @@ export class WaterHeater {
             }
         }
 
-        // Regenerate the HA config to pick up the new unit symbols, but only
+        // Regenerate the HA configs to pick up the new unit symbols, but only
         // once a config has been published, otherwise the first report would
         // retain a config built from a half parsed device state
         if (unitsChanged && this.configPublished) {
             await this.createHomeAssistantConfig();
+            await this.refreshTemperatureSensors(unit);
         }
 
         await this.updateMQTTData();
@@ -196,19 +198,30 @@ export class WaterHeater {
 
 
     updatePendingCommands(key, value) {
-        if (key in COMMAND_MAPPING) {
-            if (!this.pendingCommands) {
-                this.pendingCommands = {};
+        if (!(key in COMMAND_MAPPING)) {
+            return;
+        }
+
+        let command = value;
+
+        if (key === 'temperature') {
+            // Home Assistant sends a float, the controller wants a whole number
+            // that it will refuse above its own maximum
+            const temperature = Math.round(Number.parseFloat(value));
+
+            if (!Number.isFinite(temperature)) {
+                LOGGER.warn({ message: "Ignoring Invalid Temperature Command", deviceId: this.deviceId, value });
+                return;
             }
 
-            switch (key) {
-                case 'temperature':
-                    this.pendingCommands[COMMAND_MAPPING[key]] = parseInt(value).toFixed(0);
-                    break;
-                default:
-                    this.pendingCommands[COMMAND_MAPPING[key]] = value;
-            }
+            command = String(Number.isInteger(this.maxSetPoint) ? Math.min(temperature, this.maxSetPoint) : temperature);
         }
+
+        if (!this.pendingCommands) {
+            this.pendingCommands = {};
+        }
+
+        this.pendingCommands[COMMAND_MAPPING[key]] = command;
 
         LOGGER.trace({ message: "Updated Pending Commands", pendingCommands: this.pendingCommands });
     }
@@ -278,6 +291,21 @@ export class WaterHeater {
         return `{% set lookup = ${JSON.stringify(mapping)} %}{{- lookup[value] -}}`;
     }
 
+    // The temperature sensors capture the unit in their discovery config, so a
+    // unit change has to be pushed into them as well as the water heater
+    async refreshTemperatureSensors(unit) {
+        for (const name of ['lowerTemperature', 'upperTemperature']) {
+            const sensor = this.sensors[name];
+
+            if (!sensor) {
+                continue;
+            }
+
+            sensor.config.unit_of_measurement = unit;
+            await sensor.publishConfig();
+        }
+    }
+
     async listenForCommands() {
         await this.mqtt.subscribe(commandTopic(this.deviceId, 'temperature'));
         await this.mqtt.subscribe(commandTopic(this.deviceId, 'mode'));
@@ -299,7 +327,7 @@ export class WaterHeater {
             temperature_state_topic: deviceTopic(this.deviceId, 'set_point'),
             temperature_command_topic: commandTopic(this.deviceId, 'temperature'),
             current_temperature_topic: deviceTopic(this.deviceId, 'current_temperature'),
-            max_temp: this.maxSetPoint,
+            max_temp: Number.isInteger(this.maxSetPoint) ? this.maxSetPoint : undefined,
             temperature_unit: this.units,
 
             availability: availabilityConfig(this.deviceId),
@@ -317,7 +345,7 @@ export class WaterHeater {
             await this.mqtt.publish(deviceTopic(this.deviceId, 'current_temperature'), ((parseInt(this.sensors.lowerTemperature.value) + parseInt(this.sensors.upperTemperature.value)) / 2).toFixed(0));
         }
 
-        if (!this.mqtt.optimistic || !this.pendingCommands || this.pendingCommands[COMMAND_MAPPING['mode']] == null)
+        if (this.mode != null && (!this.mqtt.optimistic || !this.pendingCommands || this.pendingCommands[COMMAND_MAPPING['mode']] == null))
             await this.mqtt.publish(deviceTopic(this.deviceId, 'mode'), this.mode);
         if (this.setPoint != null && (!this.mqtt.optimistic || !this.pendingCommands || this.pendingCommands[COMMAND_MAPPING['temperature']] == null))
             await this.mqtt.publish(deviceTopic(this.deviceId, 'set_point'), this.setPoint.toString());
